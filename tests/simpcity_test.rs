@@ -1,0 +1,318 @@
+#[allow(dead_code)]
+#[path = "../src/simpcity.rs"]
+mod simpcity;
+
+use rs_plugin_common_interfaces::{RsFileType, RsLink, RsLinkType, RsRequestStatus};
+use simpcity::{
+    cookie_header, expand_link, last_page, next_page_key, parse_page_key, parse_thread_page,
+    parse_url, post_groups, thread_from_socials, thread_url, Media,
+};
+
+// region: links
+
+#[test]
+fn a_thread_on_every_domain_gives_the_same_link() {
+    for url in [
+        "https://simpcity.su/threads/sample-name.12345/page-42#post-3013549",
+        "https://www.simpcity.su/threads/sample-name.12345/",
+        "https://simpcity.cr/threads/sample-name.12345/?order=reaction_score",
+        "https://www.simpcity.cr/threads/sample-name.12345",
+        "https://simpcity.cr/threads/sample-name.12345/post-678",
+    ] {
+        let link = parse_url(url).expect(url);
+        assert_eq!(link.platform, "simpcity", "{url}");
+        assert_eq!(link.kind, Some(RsLinkType::Profile), "{url}");
+        assert_eq!(link.id, "sample-name.12345", "{url}");
+        assert_eq!(link.user, None, "{url}");
+    }
+}
+
+#[test]
+fn a_post_is_a_post_link() {
+    for url in [
+        "https://simpcity.su/posts/678/",
+        "https://simpcity.cr/posts/678",
+    ] {
+        let link = parse_url(url).expect(url);
+        assert_eq!(link.kind, Some(RsLinkType::Post), "{url}");
+        assert_eq!(link.id, "678", "{url}");
+        assert_eq!(
+            expand_link(&link).as_deref(),
+            Some("https://simpcity.cr/posts/678/")
+        );
+    }
+}
+
+#[test]
+fn links_expand_to_the_current_domain() {
+    let link = parse_url("https://simpcity.su/threads/sample-name.12345/page-42").unwrap();
+    assert_eq!(
+        expand_link(&link).as_deref(),
+        Some("https://simpcity.cr/threads/sample-name.12345/")
+    );
+}
+
+#[test]
+fn a_link_saved_by_nsurl_expands() {
+    let link = RsLink {
+        platform: "simpcity".into(),
+        kind: Some(RsLinkType::Profile),
+        id: "sample-name.12345".into(),
+        plugin: Some("lamruil".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        expand_link(&link).as_deref(),
+        Some("https://simpcity.cr/threads/sample-name.12345/")
+    );
+}
+
+#[test]
+fn other_urls_are_not_parsed() {
+    for url in [
+        "https://simpcity.cr/",
+        "https://simpcity.cr/forums/some-forum.7/",
+        "https://simpcity.cr/threads/",
+        "https://simpcity.cr/posts/abc/",
+        "https://simpcityopen.com/threads/sample-name.12345/",
+        "https://forums.socialmediagirls.com/threads/sample-name.12345/",
+        "not a url",
+    ] {
+        assert_eq!(parse_url(url), None, "{url}");
+    }
+}
+
+#[test]
+fn other_links_are_not_expanded() {
+    for link in [
+        RsLink {
+            platform: "simpcity".into(),
+            kind: Some(RsLinkType::Video),
+            id: "1".into(),
+            ..Default::default()
+        },
+        RsLink {
+            platform: "socialmediagirls".into(),
+            kind: Some(RsLinkType::Profile),
+            id: "sample-name.12345".into(),
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(expand_link(&link), None);
+    }
+}
+
+#[test]
+fn the_thread_is_the_first_simpcity_thread_link() {
+    let socials = vec![
+        RsLink {
+            platform: "instagram".into(),
+            kind: Some(RsLinkType::Profile),
+            id: "someone".into(),
+            ..Default::default()
+        },
+        parse_url("https://simpcity.cr/posts/678/").unwrap(),
+        parse_url("https://simpcity.su/threads/sample-name.12345/").unwrap(),
+    ];
+    assert_eq!(
+        thread_from_socials(Some(&socials)).as_deref(),
+        Some("sample-name.12345")
+    );
+    assert_eq!(thread_from_socials(Some(&socials[..2])), None);
+    assert_eq!(thread_from_socials(None), None);
+}
+
+// endregion
+
+#[test]
+fn the_cookie_is_the_value_or_cookies() {
+    assert_eq!(
+        cookie_header(" 123,abc ").as_deref(),
+        Some("yMziCv8BrCZz1o7_user=123,abc")
+    );
+    assert_eq!(cookie_header("a=1; b=2").as_deref(), Some("a=1; b=2"));
+    assert_eq!(cookie_header("  "), None);
+}
+
+#[test]
+fn pages_go_from_the_newest_back() {
+    assert_eq!(thread_url("t.1", 1), "https://simpcity.cr/threads/t.1/");
+    assert_eq!(
+        thread_url("t.1", 7),
+        "https://simpcity.cr/threads/t.1/page-7"
+    );
+    assert_eq!(next_page_key(7).as_deref(), Some("6"));
+    assert_eq!(next_page_key(1), None);
+    assert_eq!(parse_page_key("6"), Some(6));
+    assert_eq!(parse_page_key("0"), None);
+    assert_eq!(parse_page_key("x"), None);
+}
+
+// region: thread pages
+
+/// A post as SimpCity renders it (XenForo), around `body`.
+fn post(id: u64, timestamp: i64, body: &str) -> String {
+    format!(
+        r#"<article class="message message--post js-post js-inlineModContainer" data-author="someone" data-content="post-{id}" id="js-post-{id}">
+  <div class="message-inner"><div class="message-cell message-cell--main">
+    <header class="message-attribution"><a href="/threads/sample-name.12345/post-{id}" rel="nofollow"><time class="u-dt" dir="auto" datetime="2026-12-11T15:58:58+0100" data-timestamp="{timestamp}">10 mins ago</time></a></header>
+    <div class="message-content js-messageContent"><article class="message-body js-selectToQuote"><div itemprop="text">
+      <div class="bbWrapper">{body}</div>
+    </div><div class="js-selectToQuoteEnd">&nbsp;</div></article></div>
+    <footer class="message-footer"><a href="https://simpcity.cr/members/someone.1/">someone</a></footer>
+  </div></div>
+</article>"#
+    )
+}
+
+fn page(pages: &[u32], posts: &[String]) -> String {
+    let nav: String = pages
+        .iter()
+        .map(|p| {
+            format!(r#"<li class="pageNav-page "><a href="/threads/sample-name.12345/page-{p}">{p}</a></li>"#)
+        })
+        .collect();
+    format!(
+        r#"<!DOCTYPE html><html data-logged-in="true"><head>
+<meta property="og:title" content="OnlyFans - Sample Name" />
+<link rel="canonical" href="https://simpcity.cr/threads/sample-name.12345/" />
+</head><body>
+<div class="pageNav"><ul class="pageNav-main">{nav}</ul></div>
+<div class="block-body js-replyNewMessageContainer">{}</div>
+</body></html>"#,
+        posts.join("\n")
+    )
+}
+
+const IMAGE_POST: &str = r#"<a href="https://imagehost.example/img/aaa" target="_blank" class="link link--external" rel="noopener"><img src="https://simp6.cuckcapital.cr/images4/one.jpg" data-url="https://simp6.cuckcapital.cr/images4/one.jpg" class="bbImage " loading="lazy" /></a>
+<a href="https://imagehost.example/img/bbb" target="_blank" class="link link--external" rel="noopener"><img src="https://simp6.cuckcapital.cr/images4/two.jpg" data-url="https://simp6.cuckcapital.cr/images4/two.jpg" class="bbImage " loading="lazy" /></a>
+<a href="https://imagehost.example/img/ccc" target="_blank" class="link link--external" rel="noopener"><img src="https://simp6.cuckcapital.cr/panda/th/three.png" data-url="https://simp6.cuckcapital.cr/panda/th/three.png" class="bbImage " loading="lazy" /></a>
+<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP" class="smilie smilie--sprite" alt=":)" />
+<iframe class="saint-iframe" src="https://videohost.example/embed/vid1" height="auto" width="auto" loading="lazy" allow="fullscreen;"></iframe>"#;
+
+const LINK_POST: &str = r#"<h3 class="bbHeading">Sample Name - a video</h3>
+<div class="bbCodeBlock bbCodeBlock--unfurl js-unfurl fauxBlockLink" data-unfurl="true" data-url="https://filehost.example/d/file1" data-host="filehost.example">
+  <div class="contentRow"><div class="contentRow-figure"><img src="https://filehost.example/t/thumb1" loading="lazy" alt="filehost.example" class="bbCodeBlockUnfurl-image" /></div>
+  <div class="contentRow-main"><h3 class="contentRow-header js-unfurl-title"><a href="https://filehost.example/d/file1" class="link link--external fauxBlockLink-blockLink" target="_blank" rel="nofollow ugc noopener"> sample video.mp4 </a></h3>
+  <div class="contentRow-minor"><span class="js-unfurl-favicon"><img src="https://filehost.example/favicon.ico" class="bbCodeBlockUnfurl-icon" /></span> filehost.example</div></div></div>
+</div>
+<a href="https://other.example/v/2" target="_blank" class="link link--external" rel="nofollow ugc noopener">https://other.example/v/2</a>
+<a href="/threads/other.2/" class="link link--internal">another thread</a>"#;
+
+const QUOTE_POST: &str = r#"<blockquote class="bbCodeBlock bbCodeBlock--expandable bbCodeBlock--quote js-expandWatch">
+  <div class="bbCodeBlock-content"><div class="bbCodeBlock-expandContent js-expandContent">
+    <img src="https://simp6.cuckcapital.cr/images4/one.jpg" class="bbImage " />
+    <a href="https://other.example/v/2" class="link link--external">quoted</a>
+  </div></div>
+</blockquote>
+Thanks!"#;
+
+fn sample_page() -> String {
+    page(
+        &[1, 2, 3, 7],
+        &[
+            post(100, 1_797_000_000, IMAGE_POST),
+            post(101, 1_797_000_100, QUOTE_POST),
+            post(102, 1_797_001_138, LINK_POST),
+        ],
+    )
+}
+
+#[test]
+fn the_last_page_is_the_highest_page_link() {
+    assert_eq!(last_page(&sample_page()), 7);
+    assert_eq!(last_page(&page(&[], &[])), 1);
+}
+
+#[test]
+fn posts_are_read_newest_first_without_quotes() {
+    let thread = parse_thread_page(&sample_page());
+    assert_eq!(thread.title.as_deref(), Some("OnlyFans - Sample Name"));
+    let ids: Vec<&str> = thread.posts.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["102", "101", "100"]);
+    assert_eq!(thread.posts[0].created, Some(1_797_001_138_000));
+
+    assert_eq!(
+        thread.posts[0].media,
+        [
+            Media::Link {
+                url: "https://filehost.example/d/file1".into(),
+                title: Some("sample video.mp4".into()),
+                thumbnail: Some("https://filehost.example/t/thumb1".into()),
+            },
+            Media::Link {
+                url: "https://other.example/v/2".into(),
+                title: None,
+                thumbnail: None,
+            },
+        ]
+    );
+    assert_eq!(thread.posts[1].media, []);
+    assert_eq!(
+        thread.posts[2].media,
+        [
+            Media::Image {
+                url: "https://simp6.cuckcapital.cr/images4/one.jpg".into()
+            },
+            Media::Image {
+                url: "https://simp6.cuckcapital.cr/images4/two.jpg".into()
+            },
+            // A thumbnail: the image host's page is taken instead.
+            Media::Link {
+                url: "https://imagehost.example/img/ccc".into(),
+                title: None,
+                thumbnail: None,
+            },
+            Media::Link {
+                url: "https://videohost.example/embed/vid1".into(),
+                title: None,
+                thumbnail: None,
+            },
+        ]
+    );
+}
+
+#[test]
+fn each_post_with_media_is_a_group() {
+    let groups = post_groups(&parse_thread_page(&sample_page()));
+    assert_eq!(groups.len(), 2);
+
+    let links = &groups[0];
+    assert!(!links.group);
+    assert_eq!(
+        links.group_thumbnail_url.as_deref(),
+        Some("https://filehost.example/t/thumb1")
+    );
+    let video = &links.requests[0];
+    assert_eq!(video.url, "https://filehost.example/d/file1");
+    assert_eq!(video.status, RsRequestStatus::NeedParsing);
+    assert_eq!(video.title.as_deref(), Some("sample video.mp4"));
+    assert_eq!(
+        video.origin_url.as_deref(),
+        Some("https://simpcity.cr/posts/102/")
+    );
+    assert_eq!(video.created, Some(1_797_001_138_000));
+    // A link without a preview is named after the thread.
+    assert_eq!(
+        links.requests[1].title.as_deref(),
+        Some("OnlyFans - Sample Name")
+    );
+
+    let images = &groups[1];
+    assert_eq!(images.requests.len(), 4);
+    assert_eq!(images.requests[2].status, RsRequestStatus::NeedParsing);
+    let image = &images.requests[0];
+    assert_eq!(image.url, "https://simp6.cuckcapital.cr/images4/one.jpg");
+    assert_eq!(image.status, RsRequestStatus::FinalPrivate);
+    assert!(image.permanent);
+    assert_eq!(image.referer.as_deref(), Some("https://simpcity.cr/"));
+    assert_eq!(image.kind, Some(RsFileType::Photo));
+    assert_eq!(image.thumbnail_url, None);
+    assert_eq!(
+        image.origin_url.as_deref(),
+        Some("https://simpcity.cr/posts/100/")
+    );
+    assert_eq!(images.group_thumbnail_url, None);
+}
+
+// endregion
