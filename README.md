@@ -29,6 +29,9 @@ the thread's last page; the next ones go back a page at a time.
   with that thumbnail as its `thumbnail`.
 - Links and embeds (video and file hosts) are `needParsing`: the request plugin of their
   host resolves them; without one, the server tries yt-dlp, then reports them unsupported.
+  An embed (an `iframe`) is marked a video (`kind`), so clients offer to preview it. A
+  Turbo embed's poster is its `thumbnail`, named from the video's id on Turbo's CDN; the
+  [Turbo plugin](https://github.com/flashthepublic/plugin-turbo) plays and downloads it.
 - Quotes of other posts are left out.
 
 SimpCity shows threads only to members. The credential (Token) is the SimpCity login

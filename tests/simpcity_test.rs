@@ -4,8 +4,8 @@ mod simpcity;
 
 use rs_plugin_common_interfaces::{RsFileType, RsLink, RsLinkType, RsRequest, RsRequestStatus};
 use simpcity::{
-    cookie_header, expand_link, last_page, next_page_key, parse_page_key, parse_thread_page,
-    parse_url, post_groups, thread_from_socials, thread_url, Media,
+    cookie_header, embed_poster, expand_link, last_page, next_page_key, parse_page_key,
+    parse_thread_page, parse_url, post_groups, thread_from_socials, thread_url, Media,
 };
 
 // region: links
@@ -266,11 +266,8 @@ fn posts_are_read_newest_first_without_quotes() {
                 thumbnail: None,
                 site_thumbnail: Some("https://simp6.cuckcapital.cr/panda/th/three.png".into()),
             },
-            Media::Link {
+            Media::Video {
                 url: "https://videohost.example/embed/vid1".into(),
-                title: None,
-                thumbnail: None,
-                site_thumbnail: None,
             },
         ]
     );
@@ -312,8 +309,11 @@ fn each_post_with_media_is_a_group() {
         "https://simp6.cuckcapital.cr/panda/th/three.png"
     );
     assert_eq!(thumbnail.referer.as_deref(), Some("https://simpcity.cr/"));
-    // An embed has no thumbnail.
-    assert_eq!(images.requests[3].thumbnail, None);
+    // An embed is a video to resolve, with no thumbnail from an unknown host.
+    let embed = &images.requests[3];
+    assert_eq!(embed.status, RsRequestStatus::NeedParsing);
+    assert_eq!(embed.kind, Some(RsFileType::Video));
+    assert_eq!(embed.thumbnail, None);
     let image = &images.requests[0];
     assert_eq!(image.url, "https://simp6.cuckcapital.cr/images4/one.jpg");
     assert_eq!(image.status, RsRequestStatus::FinalPrivate);
@@ -331,6 +331,16 @@ fn each_post_with_media_is_a_group() {
     );
     // The group's is the first of its requests'.
     assert_eq!(images.group_thumbnail.as_ref(), Some(thumbnail));
+}
+
+#[test]
+fn a_turbo_embed_has_its_poster() {
+    assert_eq!(
+        embed_poster("https://turbo.cr/embed/abc_D-9").as_deref(),
+        Some("https://static.scdn.st/6049fd43-838b-492d-a20a-9aead716dfe7/thumbs/abc_D-9.jpg")
+    );
+    assert_eq!(embed_poster("https://videohost.example/embed/vid1"), None);
+    assert_eq!(embed_poster("https://turbo.cr/a/album"), None);
 }
 
 // endregion
