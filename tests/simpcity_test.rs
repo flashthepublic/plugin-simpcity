@@ -2,7 +2,7 @@
 #[path = "../src/simpcity.rs"]
 mod simpcity;
 
-use rs_plugin_common_interfaces::{RsFileType, RsLink, RsLinkType, RsRequestStatus};
+use rs_plugin_common_interfaces::{RsFileType, RsLink, RsLinkType, RsRequest, RsRequestStatus};
 use simpcity::{
     cookie_header, expand_link, last_page, next_page_key, parse_page_key, parse_thread_page,
     parse_url, post_groups, thread_from_socials, thread_url, Media,
@@ -239,11 +239,13 @@ fn posts_are_read_newest_first_without_quotes() {
                 url: "https://filehost.example/d/file1".into(),
                 title: Some("sample video.mp4".into()),
                 thumbnail: Some("https://filehost.example/t/thumb1".into()),
+                site_thumbnail: None,
             },
             Media::Link {
                 url: "https://other.example/v/2".into(),
                 title: None,
                 thumbnail: None,
+                site_thumbnail: None,
             },
         ]
     );
@@ -257,16 +259,18 @@ fn posts_are_read_newest_first_without_quotes() {
             Media::Image {
                 url: "https://simp6.cuckcapital.cr/images4/two.jpg".into()
             },
-            // A thumbnail: the image host's page is taken instead.
+            // A thumbnail: the image host's page is taken instead, the thumbnail kept.
             Media::Link {
                 url: "https://imagehost.example/img/ccc".into(),
                 title: None,
                 thumbnail: None,
+                site_thumbnail: Some("https://simp6.cuckcapital.cr/panda/th/three.png".into()),
             },
             Media::Link {
                 url: "https://videohost.example/embed/vid1".into(),
                 title: None,
                 thumbnail: None,
+                site_thumbnail: None,
             },
         ]
     );
@@ -280,8 +284,8 @@ fn each_post_with_media_is_a_group() {
     let links = &groups[0];
     assert!(!links.group);
     assert_eq!(
-        links.group_thumbnail_url.as_deref(),
-        Some("https://filehost.example/t/thumb1")
+        links.group_thumbnail,
+        Some(RsRequest::from_url("https://filehost.example/t/thumb1"))
     );
     let video = &links.requests[0];
     assert_eq!(video.url, "https://filehost.example/d/file1");
@@ -300,19 +304,33 @@ fn each_post_with_media_is_a_group() {
 
     let images = &groups[1];
     assert_eq!(images.requests.len(), 4);
-    assert_eq!(images.requests[2].status, RsRequestStatus::NeedParsing);
+    let page_link = &images.requests[2];
+    assert_eq!(page_link.status, RsRequestStatus::NeedParsing);
+    let thumbnail = page_link.thumbnail.as_deref().unwrap();
+    assert_eq!(
+        thumbnail.url,
+        "https://simp6.cuckcapital.cr/panda/th/three.png"
+    );
+    assert_eq!(thumbnail.referer.as_deref(), Some("https://simpcity.cr/"));
+    // An embed has no thumbnail.
+    assert_eq!(images.requests[3].thumbnail, None);
     let image = &images.requests[0];
     assert_eq!(image.url, "https://simp6.cuckcapital.cr/images4/one.jpg");
     assert_eq!(image.status, RsRequestStatus::FinalPrivate);
     assert!(image.permanent);
     assert_eq!(image.referer.as_deref(), Some("https://simpcity.cr/"));
     assert_eq!(image.kind, Some(RsFileType::Photo));
-    assert_eq!(image.thumbnail_url, None);
+    // Its thumbnail is itself, through the server (it needs the referer).
+    let thumbnail = image.thumbnail.as_deref().unwrap();
+    assert_eq!(thumbnail.url, image.url);
+    assert_eq!(thumbnail.status, RsRequestStatus::FinalPrivate);
+    assert_eq!(thumbnail.referer.as_deref(), Some("https://simpcity.cr/"));
     assert_eq!(
         image.origin_url.as_deref(),
         Some("https://simpcity.cr/posts/100/")
     );
-    assert_eq!(images.group_thumbnail_url, None);
+    // The group's is the first of its requests'.
+    assert_eq!(images.group_thumbnail.as_ref(), Some(thumbnail));
 }
 
 // endregion

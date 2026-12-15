@@ -22,8 +22,11 @@ first: one group per post holding media, each item's `originUrl` the post's link
 the thread's last page; the next ones go back a page at a time.
 
 - Images download directly, through the server (`finalPrivate`): their host answers only
-  with SimpCity as referer, so they carry no thumbnail.
-- A thumbnail image (`/th/` in its path) is replaced by the image host page it links to.
+  with SimpCity as referer. For the same reason their thumbnail is a request with that
+  referer (`thumbnail`, the image itself), which clients show through the server
+  (`GET /libraries/{id}/plugins/requests/thumbnail`).
+- A thumbnail image (`/th/` in its path) is replaced by the image host page it links to,
+  with that thumbnail as its `thumbnail`.
 - Links and embeds (video and file hosts) are `needParsing`: the request plugin of their
   host resolves them; without one, the server tries yt-dlp, then reports them unsupported.
 - Quotes of other posts are left out.

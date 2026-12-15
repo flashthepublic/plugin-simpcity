@@ -149,6 +149,9 @@ pub enum Media {
         url: String,
         title: Option<String>,
         thumbnail: Option<String>,
+        /// A thumbnail on SimpCity's image host, which loads only with SimpCity as
+        /// referer (see `site_image`).
+        site_thumbnail: Option<String>,
     },
 }
 
@@ -193,7 +196,8 @@ fn in_quote(element: &ElementRef) -> bool {
 
 /// An image of a post. A thumbnail (`/th/` in its path) stands for the full image on
 /// the image host's page it links to: that page is taken instead, for the host's
-/// request plugin (none reads the full image from the thumbnail's own host).
+/// request plugin (none reads the full image from the thumbnail's own host), with the
+/// thumbnail as its thumbnail.
 fn image_media(img: &ElementRef, url: &str) -> Option<Media> {
     if !url.contains("/th/") {
         return Some(Media::Image {
@@ -209,7 +213,19 @@ fn image_media(img: &ElementRef, url: &str) -> Option<Media> {
             url: href.to_string(),
             title: None,
             thumbnail: None,
+            site_thumbnail: Some(url.to_string()),
         })
+}
+
+/// An image of SimpCity's image host as a thumbnail: it loads only with SimpCity as
+/// referer, which a client can't send, so clients show it through the server.
+fn site_image(url: &str) -> Box<RsRequest> {
+    Box::new(RsRequest {
+        url: url.to_string(),
+        status: RsRequestStatus::FinalPrivate,
+        referer: Some(site_url()),
+        ..Default::default()
+    })
 }
 
 fn post_media(body: ElementRef) -> Vec<Media> {
@@ -235,6 +251,7 @@ fn post_media(body: ElementRef) -> Vec<Media> {
                     url: url.to_string(),
                     title: None,
                     thumbnail: None,
+                    site_thumbnail: None,
                 }),
             // A link the forum previews: the file's name and a thumbnail.
             "div" if has_class(&element, "bbCodeBlock--unfurl") => value
@@ -253,6 +270,7 @@ fn post_media(body: ElementRef) -> Vec<Media> {
                         .and_then(|i| i.value().attr("src"))
                         .filter(|url| is_http(url))
                         .map(str::to_string),
+                    site_thumbnail: None,
                 }),
             // A link around an image is the image host's page: the image is taken.
             "a" if has_class(&element, "link--external")
@@ -265,6 +283,7 @@ fn post_media(body: ElementRef) -> Vec<Media> {
                         url: url.to_string(),
                         title: None,
                         thumbnail: None,
+                        site_thumbnail: None,
                     })
             }
             _ => None,
@@ -316,9 +335,10 @@ pub fn parse_thread_page(html: &str) -> ThreadPage {
 }
 
 /// One group per post holding media, newest first. Each item's `origin_url` is the
-/// post's link: a person followed remembers it as seen. Images download directly
-/// (through the server: their host needs SimpCity as referer, so they have no
-/// thumbnail); links are left to the request plugin of their host (`NeedParsing`).
+/// post's link: a person followed remembers it as seen. Images download directly,
+/// through the server (their host needs SimpCity as referer), and are their own
+/// `thumbnail_request`; links are left to the request plugin of their host
+/// (`NeedParsing`).
 pub fn post_groups(page: &ThreadPage) -> Vec<RsGroupDownload> {
     page.posts
         .iter()
@@ -335,6 +355,7 @@ pub fn post_groups(page: &ThreadPage) -> Vec<RsGroupDownload> {
                         permanent: true,
                         referer: Some(site_url()),
                         kind: Some(RsFileType::Photo),
+                        thumbnail: Some(site_image(url)),
                         title: page.title.clone(),
                         origin_url: Some(origin_url.clone()),
                         created: post.created,
@@ -344,12 +365,15 @@ pub fn post_groups(page: &ThreadPage) -> Vec<RsGroupDownload> {
                         url,
                         title,
                         thumbnail,
+                        site_thumbnail,
                     } => RsRequest {
                         url: url.clone(),
                         status: RsRequestStatus::NeedParsing,
                         referer: Some(site_url()),
                         title: title.clone().or_else(|| page.title.clone()),
-                        thumbnail_url: thumbnail.clone(),
+                        thumbnail: (thumbnail.as_deref())
+                            .map(|url| Box::new(RsRequest::from_url(url)))
+                            .or_else(|| site_thumbnail.as_deref().map(site_image)),
                         origin_url: Some(origin_url.clone()),
                         created: post.created,
                         ..Default::default()
@@ -358,7 +382,9 @@ pub fn post_groups(page: &ThreadPage) -> Vec<RsGroupDownload> {
                 .collect();
             RsGroupDownload {
                 group: false,
-                group_thumbnail_url: requests.iter().find_map(|r| r.thumbnail_url.clone()),
+                group_thumbnail: requests
+                    .iter()
+                    .find_map(|r| r.thumbnail.as_deref().cloned()),
                 requests,
                 ..Default::default()
             }

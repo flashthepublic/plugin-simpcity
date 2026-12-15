@@ -160,7 +160,8 @@ fn live_latest_posts_of_a_thread() {
     for group in &groups {
         println!(
             "{:?} {:?}",
-            group.requests[0].origin_url, group.group_thumbnail_url
+            group.requests[0].origin_url,
+            group.group_thumbnail.as_ref().map(|t| &t.url)
         );
         for request in &group.requests {
             println!(
