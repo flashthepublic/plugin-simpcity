@@ -2,10 +2,13 @@
 #[path = "../src/simpcity.rs"]
 mod simpcity;
 
-use rs_plugin_common_interfaces::{RsFileType, RsLink, RsLinkType, RsRequest, RsRequestStatus};
+use rs_plugin_common_interfaces::{
+    request::RsGroupDownload, RsFileType, RsLink, RsLinkType, RsRequest, RsRequestStatus,
+};
 use simpcity::{
-    cookie_header, embed_poster, expand_link, last_page, next_page_key, parse_page_key,
-    parse_thread_page, parse_url, post_groups, thread_from_socials, thread_url, Media,
+    cookie_header, embed_poster, expand_link, last_page, media_origin_url, next_page_key,
+    parse_page_key, parse_thread_page, parse_url, post_groups, thread_from_socials, thread_url,
+    Media,
 };
 
 // region: links
@@ -273,9 +276,61 @@ fn posts_are_read_newest_first_without_quotes() {
     );
 }
 
+/// The post of a media's `origin_url`: the link before its media's fragment.
+fn post_of(request: &RsRequest) -> Option<&str> {
+    let origin = request.origin_url.as_deref()?;
+    let (post, fragment) = origin.split_once('#')?;
+    assert!(fragment.starts_with("media-"), "{origin}");
+    Some(post)
+}
+
+/// The groups, one per media, gathered back by post in order: each group holds one
+/// media, its own thumbnail as the group's.
+fn by_post(groups: Vec<RsGroupDownload>) -> Vec<RsGroupDownload> {
+    let mut posts: Vec<RsGroupDownload> = vec![];
+    for group in groups {
+        assert!(!group.group);
+        let [request] = group.requests.as_slice() else {
+            panic!("one media per group: {:?}", group.requests);
+        };
+        assert_eq!(group.group_thumbnail.as_ref(), request.thumbnail.as_deref());
+        let post = post_of(request).map(str::to_string);
+        match posts.last_mut() {
+            Some(last) if post_of(&last.requests[0]).map(str::to_string) == post => {
+                last.group_thumbnail = last.group_thumbnail.take().or(group.group_thumbnail);
+                last.requests.push(request.clone());
+            }
+            _ => posts.push(group),
+        }
+    }
+    posts
+}
+
+#[test]
+fn each_media_is_a_group_of_its_own_remembered_apart_as_its_post() {
+    let groups = post_groups(&parse_thread_page(&sample_page()));
+    assert!(groups.iter().all(|g| g.requests.len() == 1));
+    let origins: Vec<&str> = (groups.iter())
+        .map(|g| g.requests[0].origin_url.as_deref().unwrap())
+        .collect();
+    let mut distinct = origins.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), groups.len());
+    assert_eq!(
+        origins[0],
+        media_origin_url("102", &groups[0].requests[0].url)
+    );
+    // The library records the post: a link's fragment is dropped when parsed.
+    assert_eq!(
+        parse_url(origins[0]),
+        parse_url("https://simpcity.cr/posts/102/")
+    );
+}
+
 #[test]
 fn each_post_with_media_is_a_group() {
-    let groups = post_groups(&parse_thread_page(&sample_page()));
+    let groups = by_post(post_groups(&parse_thread_page(&sample_page())));
     assert_eq!(groups.len(), 2);
 
     let links = &groups[0];
@@ -288,10 +343,7 @@ fn each_post_with_media_is_a_group() {
     assert_eq!(video.url, "https://filehost.example/d/file1");
     assert_eq!(video.status, RsRequestStatus::Unprocessed);
     assert_eq!(video.title.as_deref(), Some("sample video.mp4"));
-    assert_eq!(
-        video.origin_url.as_deref(),
-        Some("https://simpcity.cr/posts/102/")
-    );
+    assert_eq!(post_of(video), Some("https://simpcity.cr/posts/102/"));
     assert_eq!(video.created, Some(1_797_001_138_000));
     // A link without a preview is named after the thread.
     assert_eq!(
@@ -325,10 +377,7 @@ fn each_post_with_media_is_a_group() {
     assert_eq!(thumbnail.url, image.url);
     assert_eq!(thumbnail.status, RsRequestStatus::FinalPrivate);
     assert_eq!(thumbnail.referer.as_deref(), Some("https://simpcity.cr/"));
-    assert_eq!(
-        image.origin_url.as_deref(),
-        Some("https://simpcity.cr/posts/100/")
-    );
+    assert_eq!(post_of(image), Some("https://simpcity.cr/posts/100/"));
     // The group's is the first of its requests'.
     assert_eq!(images.group_thumbnail.as_ref(), Some(thumbnail));
 }
