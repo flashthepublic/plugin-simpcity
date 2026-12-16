@@ -143,6 +143,9 @@ pub fn last_page(html: &str) -> u32 {
 pub enum Media {
     /// An image shown in the post, downloaded directly.
     Image { url: String },
+    /// A video embedded in the post (an `iframe` of a video host), resolved by the
+    /// request plugin of its host, if there is one.
+    Video { url: String },
     /// A link or an embed (a video host, a file host…), resolved by the request plugin
     /// of its host, if there is one.
     Link {
@@ -158,7 +161,7 @@ pub enum Media {
 impl Media {
     fn url(&self) -> &str {
         match self {
-            Media::Image { url } | Media::Link { url, .. } => url,
+            Media::Image { url } | Media::Video { url } | Media::Link { url, .. } => url,
         }
     }
 }
@@ -217,6 +220,32 @@ fn image_media(img: &ElementRef, url: &str) -> Option<Media> {
         })
 }
 
+/// Where Turbo's CDN keeps its videos' posters, each named after its video's id.
+const TURBO_POSTERS: &str = "https://static.scdn.st/6049fd43-838b-492d-a20a-9aead716dfe7/thumbs/";
+
+/// The poster of a Turbo video embedded in a post, without asking Turbo for it (every
+/// poster is in one folder of its CDN, by the video's id). When Turbo moves them, the
+/// video just shows no picture.
+pub fn embed_poster(url: &str) -> Option<String> {
+    let parsed = Url::parse(url).ok()?;
+    let host = parsed.host_str()?;
+    if host.strip_prefix("www.").unwrap_or(host) != "turbo.cr" {
+        return None;
+    }
+    let mut segments = parsed.path_segments()?;
+    match (segments.next(), segments.next()) {
+        (Some("embed" | "v"), Some(id))
+            if !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') =>
+        {
+            Some(format!("{TURBO_POSTERS}{id}.jpg"))
+        }
+        _ => None,
+    }
+}
+
 /// An image of SimpCity's image host as a thumbnail: it loads only with SimpCity as
 /// referer, which a client can't send, so clients show it through the server.
 fn site_image(url: &str) -> Box<RsRequest> {
@@ -247,11 +276,8 @@ fn post_media(body: ElementRef) -> Vec<Media> {
             "iframe" => value
                 .attr("src")
                 .filter(|url| is_http(url))
-                .map(|url| Media::Link {
+                .map(|url| Media::Video {
                     url: url.to_string(),
-                    title: None,
-                    thumbnail: None,
-                    site_thumbnail: None,
                 }),
             // A link the forum previews: the file's name and a thumbnail.
             "div" if has_class(&element, "bbCodeBlock--unfurl") => value
@@ -337,8 +363,9 @@ pub fn parse_thread_page(html: &str) -> ThreadPage {
 /// One group per post holding media, newest first. Each item's `origin_url` is the
 /// post's link: a person followed remembers it as seen. Images download directly,
 /// through the server (their host needs SimpCity as referer), and are their own
-/// `thumbnail_request`; links are left to the request plugin of their host
-/// (`NeedParsing`).
+/// `thumbnail_request`; embedded videos and links are left to the request plugin of
+/// their host (`NeedParsing`), a video marked as one, with its poster when its host is
+/// known (`embed_poster`).
 pub fn post_groups(page: &ThreadPage) -> Vec<RsGroupDownload> {
     page.posts
         .iter()
@@ -357,6 +384,17 @@ pub fn post_groups(page: &ThreadPage) -> Vec<RsGroupDownload> {
                         kind: Some(RsFileType::Photo),
                         thumbnail: Some(site_image(url)),
                         title: page.title.clone(),
+                        origin_url: Some(origin_url.clone()),
+                        created: post.created,
+                        ..Default::default()
+                    },
+                    Media::Video { url } => RsRequest {
+                        url: url.clone(),
+                        status: RsRequestStatus::NeedParsing,
+                        referer: Some(site_url()),
+                        kind: Some(RsFileType::Video),
+                        title: page.title.clone(),
+                        thumbnail: embed_poster(url).map(|url| Box::new(RsRequest::from_url(url))),
                         origin_url: Some(origin_url.clone()),
                         created: post.created,
                         ..Default::default()
