@@ -286,7 +286,7 @@ fn each_post_with_media_is_a_group() {
     );
     let video = &links.requests[0];
     assert_eq!(video.url, "https://filehost.example/d/file1");
-    assert_eq!(video.status, RsRequestStatus::NeedParsing);
+    assert_eq!(video.status, RsRequestStatus::Unprocessed);
     assert_eq!(video.title.as_deref(), Some("sample video.mp4"));
     assert_eq!(
         video.origin_url.as_deref(),
@@ -302,7 +302,7 @@ fn each_post_with_media_is_a_group() {
     let images = &groups[1];
     assert_eq!(images.requests.len(), 4);
     let page_link = &images.requests[2];
-    assert_eq!(page_link.status, RsRequestStatus::NeedParsing);
+    assert_eq!(page_link.status, RsRequestStatus::Unprocessed);
     let thumbnail = page_link.thumbnail.as_deref().unwrap();
     assert_eq!(
         thumbnail.url,
@@ -311,7 +311,7 @@ fn each_post_with_media_is_a_group() {
     assert_eq!(thumbnail.referer.as_deref(), Some("https://simpcity.cr/"));
     // An embed is a video to resolve, with no thumbnail from an unknown host.
     let embed = &images.requests[3];
-    assert_eq!(embed.status, RsRequestStatus::NeedParsing);
+    assert_eq!(embed.status, RsRequestStatus::Unprocessed);
     assert_eq!(embed.kind, Some(RsFileType::Video));
     assert_eq!(embed.thumbnail, None);
     let image = &images.requests[0];
