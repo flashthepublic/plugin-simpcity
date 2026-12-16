@@ -27,8 +27,9 @@ the thread's last page; the next ones go back a page at a time.
   (`GET /libraries/{id}/plugins/requests/thumbnail`).
 - A thumbnail image (`/th/` in its path) is replaced by the image host page it links to,
   with that thumbnail as its `thumbnail`.
-- Links and embeds (video and file hosts) are `needParsing`: the request plugin of their
-  host resolves them; without one, the server tries yt-dlp, then reports them unsupported.
+- Links and embeds (video and file hosts) are `unprocessed`: the request plugin of their
+  host resolves them; without one, the server's fallback reads them (a page goes to
+  yt-dlp).
   An embed (an `iframe`) is marked a video (`kind`), so clients offer to preview it. A
   Turbo embed's poster is its `thumbnail`, named from the video's id on Turbo's CDN; the
   [Turbo plugin](https://github.com/flashthepublic/plugin-turbo) plays and downloads it.

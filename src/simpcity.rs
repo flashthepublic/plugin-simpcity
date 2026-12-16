@@ -364,7 +364,7 @@ pub fn parse_thread_page(html: &str) -> ThreadPage {
 /// post's link: a person followed remembers it as seen. Images download directly,
 /// through the server (their host needs SimpCity as referer), and are their own
 /// `thumbnail_request`; embedded videos and links are left to the request plugin of
-/// their host (`NeedParsing`), a video marked as one, with its poster when its host is
+/// their host (`Unprocessed`), a video marked as one, with its poster when its host is
 /// known (`embed_poster`).
 pub fn post_groups(page: &ThreadPage) -> Vec<RsGroupDownload> {
     page.posts
@@ -390,7 +390,7 @@ pub fn post_groups(page: &ThreadPage) -> Vec<RsGroupDownload> {
                     },
                     Media::Video { url } => RsRequest {
                         url: url.clone(),
-                        status: RsRequestStatus::NeedParsing,
+                        status: RsRequestStatus::Unprocessed,
                         referer: Some(site_url()),
                         kind: Some(RsFileType::Video),
                         title: page.title.clone(),
@@ -406,7 +406,7 @@ pub fn post_groups(page: &ThreadPage) -> Vec<RsGroupDownload> {
                         site_thumbnail,
                     } => RsRequest {
                         url: url.clone(),
-                        status: RsRequestStatus::NeedParsing,
+                        status: RsRequestStatus::Unprocessed,
                         referer: Some(site_url()),
                         title: title.clone().or_else(|| page.title.clone()),
                         thumbnail: (thumbnail.as_deref())
