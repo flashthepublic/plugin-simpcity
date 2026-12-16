@@ -134,6 +134,10 @@ fn not_applicable() -> Json<PaginatedLookupSourceResult> {
 /// The latest posts of the person's SimpCity thread (the first SimpCity thread link on
 /// the person), newest first: one group per post, its images and links. The first page
 /// of results is the thread's last page; the next ones go back a page at a time.
+/// How many pages without media a lookup reads back past, at most, before answering
+/// that it found nothing (the next page key still goes further back).
+const EMPTY_PAGES_SKIPPED: u32 = 3;
+
 #[plugin_fn]
 pub fn lookup(Json(lookup): Json<RsLookupWrapper>) -> FnResult<Json<PaginatedLookupSourceResult>> {
     let RsLookupQuery::Person(person) = lookup.query else {
@@ -162,7 +166,18 @@ pub fn lookup(Json(lookup): Json<RsLookupWrapper>) -> FnResult<Json<PaginatedLoo
         }
     };
 
-    let groups = post_groups(&parse_thread_page(&html));
+    let (mut page, mut groups) = (page, post_groups(&parse_thread_page(&html)));
+    // A page of chat only (replies, quotes) isn't the end: the previous pages are read,
+    // a few at most, until one holds media.
+    let mut skipped = 0;
+    while groups.is_empty() && page > 1 && skipped < EMPTY_PAGES_SKIPPED {
+        page -= 1;
+        skipped += 1;
+        groups = post_groups(&parse_thread_page(&get(
+            &thread_url(&thread, page),
+            &cookie,
+        )?));
+    }
     Ok(Json(PaginatedLookupSourceResult {
         result: if groups.is_empty() {
             RsLookupSourceResult::NotFound
