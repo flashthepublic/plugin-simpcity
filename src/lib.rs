@@ -1,17 +1,16 @@
 use extism_pdk::{host_fn, log, plugin_fn, FnResult, Json, LogLevel, WithReturnCode};
 use rs_plugin_common_interfaces::{
     lookup::{RsLookupQuery, RsLookupSourceResult, RsLookupWrapper},
-    CredentialType, PluginCredential, PluginInformation, PluginType, RsHttpRequest, RsHttpResponse,
-    RsLink,
+    PluginInformation, PluginType, RsHttpRequest, RsHttpResponse, RsLink,
 };
 use serde::Serialize;
 
 pub mod simpcity;
 
 use simpcity::{
-    cookie_header, expand_link, latest_url, next_page_key, page_answer, page_of_url,
-    parse_page_key, parse_thread_page, parse_url, post_groups, site_url, thread_from_socials,
-    thread_url, PageAnswer, DOMAINS, USER_AGENT,
+    expand_link, latest_url, next_page_key, page_answer, page_of_url, parse_page_key,
+    parse_thread_page, parse_url, post_groups, site_url, thread_from_socials, thread_url,
+    PageAnswer, DOMAINS, USER_AGENT,
 };
 
 /// The version Redseat shows for the plugin: the minor of the crate version
@@ -47,9 +46,9 @@ pub fn infos() -> FnResult<Json<PluginInformation>> {
         interface_version: 1,
         repo: Some("https://github.com/flashthepublic/plugin-simpcity".into()),
         publisher: "lamruil".into(),
-        description: "SimpCity thread links, and the latest images and links posted in a person's SimpCity thread. SimpCity shows threads only to members: a SimpCity session stored on the server (a sign-in made in the app's browser), or as credential the SimpCity login cookie (the value of the cookie whose name ends in _user).".into(),
-        credential_kind: Some(CredentialType::Token),
-        // The server adds its SimpCity session to the plugin's calls to these.
+        description: "SimpCity thread links, and the latest images and links posted in a person's SimpCity thread. SimpCity shows threads only to members: sign in to SimpCity in the app, which stores the session on the server.".into(),
+        // The server adds its SimpCity session to the plugin's calls to these: it is
+        // the plugin's sign-in, there is no credential.
         domains: DOMAINS.iter().map(|domain| domain.to_string()).collect(),
         ..Default::default()
     }))
@@ -71,23 +70,17 @@ pub fn expand(Json(link): Json<RsLink>) -> FnResult<String> {
     expand_link(&link).ok_or_else(|| error("Not supported", 404))
 }
 
-fn cookie_of(credential: Option<PluginCredential>) -> Option<String> {
-    credential
-        .and_then(|c| c.password)
-        .and_then(|p| cookie_header(&p))
-}
-
 #[host_fn]
 extern "ExtismHost" {
     fn rs_http_request(request: Json<RsHttpRequest>) -> Json<RsHttpResponse>;
 }
 
 /// A page, asked like a browser opening it, through the server (`rs_http_request`): it
-/// follows redirects with the cookie, and adds the SimpCity session stored on the server
+/// follows redirects, and adds the SimpCity session stored on the server
 /// (a sign-in made in a browser), as the plugin declares SimpCity's domains. The page,
 /// and the link that answered it.
-fn get(url: &str, cookie: Option<&str>) -> FnResult<(String, String)> {
-    let mut request = RsHttpRequest::get(url)
+fn get(url: &str) -> FnResult<(String, String)> {
+    let request = RsHttpRequest::get(url)
         .header("User-Agent", USER_AGENT)
         .header(
             "Accept",
@@ -95,9 +88,6 @@ fn get(url: &str, cookie: Option<&str>) -> FnResult<(String, String)> {
         )
         .header("Accept-Language", "en-US,en;q=0.9")
         .header("Referer", site_url());
-    if let Some(cookie) = cookie {
-        request = request.header("Cookie", cookie);
-    }
 
     let Json(response) = unsafe { rs_http_request(Json(request))? };
     if let Some(reason) = response.error {
@@ -128,7 +118,7 @@ fn get(url: &str, cookie: Option<&str>) -> FnResult<(String, String)> {
                 body.chars().take(300).collect::<String>()
             );
             // Never the site's own status: a 401 that isn't the sign-in page would make
-            // the server take the credential as refused.
+            // the server ask to sign in again.
             Err(error(
                 format!("SimpCity answered HTTP {}", response.status),
                 502,
@@ -159,17 +149,14 @@ pub fn lookup(Json(lookup): Json<RsLookupWrapper>) -> FnResult<Json<PaginatedLoo
     let Some(thread) = thread_from_socials(person.socials.as_deref()) else {
         return Ok(not_applicable());
     };
-    // Without a cookie, the server's SimpCity session may sign the calls in; without
-    // either, SimpCity answers its sign-in page (401).
-    let cookie = cookie_of(lookup.credential);
-    let cookie = cookie.as_deref();
-
+    // The server's SimpCity session signs the calls in; without one, SimpCity answers
+    // its sign-in page (401).
     let (page, html) = match person.page_key.as_deref().and_then(parse_page_key) {
-        Some(page) => (page, get(&thread_url(&thread, page), cookie)?.0),
+        Some(page) => (page, get(&thread_url(&thread, page))?.0),
         None => {
             // The newest posts are on the last page, where the thread's "latest" link
             // redirects.
-            let (html, url) = get(&latest_url(&thread), cookie)?;
+            let (html, url) = get(&latest_url(&thread))?;
             (page_of_url(&url), html)
         }
     };
@@ -181,9 +168,7 @@ pub fn lookup(Json(lookup): Json<RsLookupWrapper>) -> FnResult<Json<PaginatedLoo
     while groups.is_empty() && page > 1 && skipped < EMPTY_PAGES_SKIPPED {
         page -= 1;
         skipped += 1;
-        groups = post_groups(&parse_thread_page(
-            &get(&thread_url(&thread, page), cookie)?.0,
-        ));
+        groups = post_groups(&parse_thread_page(&get(&thread_url(&thread, page))?.0));
     }
     Ok(Json(PaginatedLookupSourceResult {
         result: if groups.is_empty() {

@@ -6,9 +6,9 @@ use rs_plugin_common_interfaces::{
     request::RsGroupDownload, RsFileType, RsLink, RsLinkType, RsRequest, RsRequestStatus,
 };
 use simpcity::{
-    cookie_header, embed_poster, expand_link, latest_url, media_origin_url, next_page_key,
-    page_answer, page_of_url, parse_page_key, parse_thread_page, parse_url, post_groups,
-    thread_from_socials, thread_url, Media, PageAnswer,
+    embed_poster, expand_link, latest_url, media_origin_url, next_page_key, page_answer,
+    page_of_url, parse_page_key, parse_thread_page, parse_url, post_groups, thread_from_socials,
+    thread_url, Media, PageAnswer,
 };
 
 // region: links
@@ -126,16 +126,6 @@ fn the_thread_is_the_first_simpcity_thread_link() {
 }
 
 // endregion
-
-#[test]
-fn the_cookie_is_the_value_or_cookies() {
-    assert_eq!(
-        cookie_header(" 123,abc ").as_deref(),
-        Some("yMziCv8BrCZz1o7_user=123,abc")
-    );
-    assert_eq!(cookie_header("a=1; b=2").as_deref(), Some("a=1; b=2"));
-    assert_eq!(cookie_header("  "), None);
-}
 
 #[test]
 fn pages_go_from_the_newest_back() {

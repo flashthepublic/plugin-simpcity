@@ -14,9 +14,6 @@ pub const DOMAINS: &[&str] = &["simpcity.cr", "simpcity.su"];
 /// A link's platform. Links keep no domain: a thread or a post is saved by its id alone.
 pub const PLATFORM: &str = "simpcity";
 
-/// The name of SimpCity's login cookie (XenForo's `xf_user`, with the site's prefix).
-const USER_COOKIE: &str = "yMziCv8BrCZz1o7_user";
-
 pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 pub fn current_domain() -> &'static str {
@@ -101,19 +98,6 @@ pub fn thread_from_socials(socials: Option<&[RsLink]>) -> Option<String> {
         .map(|link| link.id.clone())
 }
 
-/// The Cookie header for the credential: the login cookie's value, or cookies as
-/// `name=value` (a browser's whole Cookie header works too). None for an empty one.
-pub fn cookie_header(credential: &str) -> Option<String> {
-    let credential = credential.trim();
-    if credential.is_empty() {
-        None
-    } else if credential.contains('=') {
-        Some(credential.to_string())
-    } else {
-        Some(format!("{}={}", USER_COOKIE, credential))
-    }
-}
-
 /// The key of the page to read after `page`, the one before it: pages go from the
 /// newest posts to the oldest.
 pub fn next_page_key(page: u32) -> Option<String> {
@@ -149,14 +133,14 @@ pub fn page_of_url(url: &str) -> u32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageAnswer {
     Page,
-    /// Its sign-in page: the login cookie (or the session) is missing or ended.
+    /// Its sign-in page: the server has no SimpCity session, or it ended.
     SignIn,
     /// An anti-bot check page, which a person passes in a browser.
     Check,
     NotFound,
     RateLimited,
     /// Any other refusal (a 403 that isn't the sign-in page, a 5xx): it says nothing of
-    /// the sign-in, so it never makes the credential refused.
+    /// the sign-in, so it never asks to sign in again.
     Failed,
 }
 

@@ -8,8 +8,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use extism::*;
 use rs_plugin_common_interfaces::{
     lookup::{RsLookupMovie, RsLookupPerson, RsLookupQuery, RsLookupSourceResult, RsLookupWrapper},
-    CredentialType, PluginCredential, RsHttpRequest, RsHttpResponse, RsLink, RsLinkType,
-    RsRequestStatus,
+    RsHttpRequest, RsHttpResponse, RsLink, RsLinkType, RsRequestStatus,
 };
 use serde::Deserialize;
 
@@ -85,10 +84,10 @@ fn page_answer(status: u16, url: &str, html: &str) -> RsHttpResponse {
     }
 }
 
-/// The real site, as the server would ask it without a session: redirects followed with
-/// the request's headers (the server keeps its Cookie for hops of the same origin, which
-/// are the only ones here; ureq would drop it).
-fn live_answer(request: &RsHttpRequest) -> RsHttpResponse {
+/// The real site, as the server asks it with its SimpCity session: `cookie` (the login
+/// cookie, `name=value`) added to every hop, redirects followed (ureq's own would drop
+/// it).
+fn live_answer(request: &RsHttpRequest, cookie: &str) -> RsHttpResponse {
     let agent = ureq::AgentBuilder::new().redirects(0).build();
     let mut url = request.url.clone();
     let mut hops = 0;
@@ -97,6 +96,7 @@ fn live_answer(request: &RsHttpRequest) -> RsHttpResponse {
         for (name, value) in &request.headers {
             call = call.set(name, value);
         }
+        call = call.set("Cookie", cookie);
         let response = match call.call() {
             Ok(response) | Err(ureq::Error::Status(_, response)) => response,
             Err(error) => return RsHttpResponse::failed(&request.url, error.to_string()),
@@ -127,37 +127,20 @@ fn live_answer(request: &RsHttpRequest) -> RsHttpResponse {
     }
 }
 
-fn credential(cookie: &str) -> PluginCredential {
-    PluginCredential {
-        kind: CredentialType::Token,
-        login: None,
-        password: Some(cookie.into()),
-        settings: serde_json::Value::Null,
-        user_ref: None,
-        refresh_token: None,
-        expires: None,
-    }
-}
-
 /// A lookup's answer, or its error and code.
 type LookupAnswer = Result<PaginatedLookupSourceResult, (Error, i32)>;
 
-fn lookup(query: RsLookupQuery, credential: Option<PluginCredential>) -> LookupAnswer {
+fn lookup(query: RsLookupQuery) -> LookupAnswer {
     lookup_on(
         &site(|request| RsHttpResponse::failed(&request.url, "no network in tests")),
         query,
-        credential,
     )
 }
 
-fn lookup_on(
-    site: &UserData<Site>,
-    query: RsLookupQuery,
-    credential: Option<PluginCredential>,
-) -> LookupAnswer {
+fn lookup_on(site: &UserData<Site>, query: RsLookupQuery) -> LookupAnswer {
     let input = serde_json::to_string(&RsLookupWrapper {
         query,
-        credential,
+        credential: None,
         params: None,
     })
     .unwrap();
@@ -258,7 +241,7 @@ fn only_a_person_with_a_simpcity_thread_applies() {
         person(None, None),
         person(Some(vec![instagram]), None),
     ] {
-        let answer = lookup(query, None).expect("lookup failed");
+        let answer = lookup(query).expect("lookup failed");
         assert!(matches!(answer.result, RsLookupSourceResult::NotApplicable));
         assert_eq!(answer.next_page_key, None);
     }
@@ -286,7 +269,7 @@ fn header<'a>(request: &'a RsHttpRequest, name: &str) -> Option<&'a str> {
 }
 
 #[test]
-fn the_latest_page_is_read_in_one_call_with_the_cookie() {
+fn the_latest_page_is_read_in_one_call_signed_in_by_the_server() {
     let site = site(|request| {
         page_answer(
             200,
@@ -294,7 +277,7 @@ fn the_latest_page_is_read_in_one_call_with_the_cookie() {
             THREAD_PAGE,
         )
     });
-    let answer = lookup_on(&site, sample_person(), Some(credential("abc"))).expect("lookup failed");
+    let answer = lookup_on(&site, sample_person()).expect("lookup failed");
     let RsLookupSourceResult::GroupRequest(groups) = answer.result else {
         panic!("no posts: {:?}", answer.result);
     };
@@ -309,37 +292,22 @@ fn the_latest_page_is_read_in_one_call_with_the_cookie() {
         asked[0].url,
         "https://simpcity.cr/threads/sample-name.12345/latest"
     );
-    assert_eq!(
-        header(&asked[0], "Cookie"),
-        Some("yMziCv8BrCZz1o7_user=abc")
-    );
+    // The server adds its SimpCity session: the plugin sends no cookie of its own.
+    assert_eq!(header(&asked[0], "Cookie"), None);
 }
 
 #[test]
-fn without_a_cookie_the_server_session_may_sign_the_call_in() {
-    let site = site(|request| page_answer(200, &request.url, THREAD_PAGE));
-    let answer = lookup_on(&site, sample_person(), None).expect("lookup failed");
-    assert!(matches!(
-        answer.result,
-        RsLookupSourceResult::GroupRequest(_)
-    ));
-    assert_eq!(answer.next_page_key, None);
-    assert_eq!(header(&asked(&site)[0], "Cookie"), None);
-}
-
-#[test]
-fn only_the_sign_in_page_is_a_refused_sign_in() {
+fn only_the_sign_in_page_asks_to_sign_in_again() {
     let refused = |status, html: &'static str| {
         let site = site(move |request| page_answer(status, &request.url, html));
-        lookup_on(&site, sample_person(), Some(credential("abc")))
-            .expect_err("the lookup must fail")
+        lookup_on(&site, sample_person()).expect_err("the lookup must fail")
     };
 
     let (error, code) = refused(403, LOGIN_PAGE);
     assert_eq!(code, 401, "{error}");
     assert!(error.to_string().contains("sign in"), "{error}");
 
-    // A block or a rate limit says nothing of the cookie.
+    // A block or a rate limit says nothing of the sign-in.
     let (error, code) = refused(403, "<html><body>Forbidden</body></html>");
     assert_eq!(code, 502, "{error}");
     let (_, code) = refused(401, "<html><body>Unauthorized</body></html>");
@@ -357,7 +325,7 @@ fn a_check_page_asks_a_person_to_pass_it() {
             r#"<html><head><title>Just a moment...</title></head><body><script src="/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1"></script></body></html>"#,
         )
     });
-    let (error, code) = lookup_on(&site, sample_person(), None).expect_err("the lookup must fail");
+    let (error, code) = lookup_on(&site, sample_person()).expect_err("the lookup must fail");
     assert_eq!(code, 428);
     assert!(
         error
@@ -369,25 +337,26 @@ fn a_check_page_asks_a_person_to_pass_it() {
 
 #[test]
 fn a_call_without_answer_fails_the_lookup() {
-    let (error, code) =
-        lookup(sample_person(), Some(credential("abc"))).expect_err("the lookup must fail");
+    let (error, code) = lookup(sample_person()).expect_err("the lookup must fail");
     assert_eq!(code, 503);
     assert!(error.to_string().contains("no network in tests"), "{error}");
 }
 
 /// Live: `SIMPCITY_COOKIE=<login cookie> SIMPCITY_THREAD=<name.12345> cargo test --test lookup_test -- --ignored`
+/// The cookie stands for the server's SimpCity session: the value of the cookie whose name
+/// ends in `_user`, or `name=value` pairs.
 #[test]
 #[ignore]
 fn live_latest_posts_of_a_thread() {
     let cookie = std::env::var("SIMPCITY_COOKIE").expect("SIMPCITY_COOKIE");
+    let cookie = if cookie.contains('=') {
+        cookie
+    } else {
+        format!("yMziCv8BrCZz1o7_user={}", cookie.trim())
+    };
     let id = std::env::var("SIMPCITY_THREAD").expect("SIMPCITY_THREAD");
-    let live = site(live_answer);
-    let answer = lookup_on(
-        &live,
-        person(Some(vec![thread(&id)]), None),
-        Some(credential(&cookie)),
-    )
-    .expect("lookup failed");
+    let live = site(move |request| live_answer(request, &cookie));
+    let answer = lookup_on(&live, person(Some(vec![thread(&id)]), None)).expect("lookup failed");
     let RsLookupSourceResult::GroupRequest(groups) = answer.result else {
         panic!("no posts: {:?}", answer.result);
     };
@@ -420,12 +389,8 @@ fn live_latest_posts_of_a_thread() {
         .any(|r| r.status == RsRequestStatus::FinalPrivate));
 
     if let Some(key) = answer.next_page_key {
-        let previous = lookup_on(
-            &live,
-            person(Some(vec![thread(&id)]), Some(key)),
-            Some(credential(&cookie)),
-        )
-        .expect("previous page failed");
+        let previous = lookup_on(&live, person(Some(vec![thread(&id)]), Some(key)))
+            .expect("previous page failed");
         assert!(matches!(
             previous.result,
             RsLookupSourceResult::GroupRequest(_)
