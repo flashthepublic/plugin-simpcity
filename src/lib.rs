@@ -1,7 +1,7 @@
 use extism_pdk::{host_fn, log, plugin_fn, FnResult, Json, LogLevel, WithReturnCode};
 use rs_plugin_common_interfaces::{
     lookup::{RsLookupQuery, RsLookupSourceResult, RsLookupWrapper},
-    PluginInformation, PluginType, RsHttpRequest, RsHttpResponse, RsLink,
+    PluginInformation, PluginSignIn, PluginType, RsHttpRequest, RsHttpResponse, RsLink,
 };
 use serde::Serialize;
 
@@ -50,6 +50,8 @@ pub fn infos() -> FnResult<Json<PluginInformation>> {
         // The server adds its SimpCity session to the plugin's calls to these: it is
         // the plugin's sign-in, there is no credential.
         domains: DOMAINS.iter().map(|domain| domain.to_string()).collect(),
+        // Threads are for members only: an app shows Sign in by default.
+        sign_in: PluginSignIn::Required,
         ..Default::default()
     }))
 }

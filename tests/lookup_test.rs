@@ -193,6 +193,9 @@ fn infos_report_the_crate_version() {
         info["domains"],
         serde_json::json!(["simpcity.cr", "simpcity.su"])
     );
+    // Members only: signed in or nothing.
+    assert_eq!(info["signIn"], "required");
+    assert!(info["credentialKind"].is_null(), "no credential");
 }
 
 #[test]

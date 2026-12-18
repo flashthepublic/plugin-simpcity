@@ -48,7 +48,8 @@ SimpCity shows threads only to members. The plugin has no credential: it signs i
 the SimpCity session stored on the server (a sign-in made in the app's browser: its
 cookies and its user agent). Its calls go through the server (`rs_http_request`, Redseat
 servers with it only), which follows redirects and adds that session to the calls to the
-domains the plugin declares in its infos (`DOMAINS`). The plugin never sees it.
+domains the plugin declares in its infos (`DOMAINS`). The plugin never sees it. Its
+infos say the sign-in is required (`signIn`), so apps show Sign in by default.
 
 Only SimpCity's sign-in page (XenForo's `login` template, a 403 for a thread) answers
 401, which makes the server ask to sign in again: there is no session, or it ended. Any
