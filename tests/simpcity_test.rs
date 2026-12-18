@@ -6,9 +6,9 @@ use rs_plugin_common_interfaces::{
     request::RsGroupDownload, RsFileType, RsLink, RsLinkType, RsRequest, RsRequestStatus,
 };
 use simpcity::{
-    cookie_header, embed_poster, expand_link, last_page, media_origin_url, next_page_key,
-    parse_page_key, parse_thread_page, parse_url, post_groups, thread_from_socials, thread_url,
-    Media,
+    embed_poster, expand_link, latest_url, media_origin_url, next_page_key, page_answer,
+    page_of_url, parse_page_key, parse_thread_page, parse_url, post_groups, thread_from_socials,
+    thread_url, Media, PageAnswer,
 };
 
 // region: links
@@ -128,16 +128,6 @@ fn the_thread_is_the_first_simpcity_thread_link() {
 // endregion
 
 #[test]
-fn the_cookie_is_the_value_or_cookies() {
-    assert_eq!(
-        cookie_header(" 123,abc ").as_deref(),
-        Some("yMziCv8BrCZz1o7_user=123,abc")
-    );
-    assert_eq!(cookie_header("a=1; b=2").as_deref(), Some("a=1; b=2"));
-    assert_eq!(cookie_header("  "), None);
-}
-
-#[test]
 fn pages_go_from_the_newest_back() {
     assert_eq!(thread_url("t.1", 1), "https://simpcity.cr/threads/t.1/");
     assert_eq!(
@@ -222,9 +212,52 @@ fn sample_page() -> String {
 }
 
 #[test]
-fn the_last_page_is_the_highest_page_link() {
-    assert_eq!(last_page(&sample_page()), 7);
-    assert_eq!(last_page(&page(&[], &[])), 1);
+fn the_latest_posts_are_on_the_page_latest_redirects_to() {
+    assert_eq!(latest_url("t.1"), "https://simpcity.cr/threads/t.1/latest");
+    assert_eq!(
+        page_of_url("https://simpcity.cr/threads/t.1/page-8#post-54076023"),
+        8
+    );
+    assert_eq!(page_of_url("https://simpcity.cr/threads/t.1/#post-5"), 1);
+    assert_eq!(page_of_url("https://simpcity.cr/threads/t.1/page-0"), 1);
+    assert_eq!(page_of_url("not a link"), 1);
+}
+
+/// SimpCity's sign-in page, as it answers a thread to a guest (403) or after a redirect.
+const LOGIN_PAGE: &str = r#"<!DOCTYPE html><html id="XF" lang="en-US" dir="LTR" data-xf="2.3" data-app="public" data-template="login" data-container-key="" data-content-key="" data-logged-in="false"><head><title>Log in | SimpCity Forums</title></head><body><h1>Log in</h1></body></html>"#;
+
+const CHECK_PAGE: &str = r#"<!DOCTYPE html><html lang="en-US"><head><title>Just a moment...</title></head><body><script src="/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1"></script></body></html>"#;
+
+#[test]
+fn only_the_sign_in_page_asks_to_sign_in() {
+    assert_eq!(page_answer(200, &sample_page()), PageAnswer::Page);
+    assert_eq!(page_answer(403, LOGIN_PAGE), PageAnswer::SignIn);
+    assert_eq!(page_answer(200, LOGIN_PAGE), PageAnswer::SignIn);
+    assert_eq!(page_answer(401, LOGIN_PAGE), PageAnswer::SignIn);
+    // A 403 that isn't the sign-in page (a block, a rate limit) says nothing of it.
+    assert_eq!(
+        page_answer(403, "<html><body>Forbidden</body></html>"),
+        PageAnswer::Failed
+    );
+    assert_eq!(page_answer(401, ""), PageAnswer::Failed);
+    assert_eq!(page_answer(403, CHECK_PAGE), PageAnswer::Check);
+    assert_eq!(page_answer(503, CHECK_PAGE), PageAnswer::Check);
+    assert_eq!(page_answer(404, ""), PageAnswer::NotFound);
+    assert_eq!(page_answer(429, ""), PageAnswer::RateLimited);
+    assert_eq!(page_answer(500, ""), PageAnswer::Failed);
+}
+
+#[test]
+fn a_post_quoting_the_markers_is_a_page() {
+    let quoting = page(
+        &[],
+        &[post(
+            1,
+            1_797_000_000,
+            "data-template=&quot;login&quot; and /cdn-cgi/challenge-platform/",
+        )],
+    );
+    assert_eq!(page_answer(200, &quoting), PageAnswer::Page);
 }
 
 #[test]

@@ -14,9 +14,6 @@ pub const DOMAINS: &[&str] = &["simpcity.cr", "simpcity.su"];
 /// A link's platform. Links keep no domain: a thread or a post is saved by its id alone.
 pub const PLATFORM: &str = "simpcity";
 
-/// The name of SimpCity's login cookie (XenForo's `xf_user`, with the site's prefix).
-const USER_COOKIE: &str = "yMziCv8BrCZz1o7_user";
-
 pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 pub fn current_domain() -> &'static str {
@@ -33,9 +30,8 @@ fn link(kind: RsLinkType, id: &str) -> RsLink {
         platform: PLATFORM.into(),
         kind: Some(kind),
         id: id.to_string(),
-        file: None,
-        user: None,
         plugin: Some("lamruil".into()),
+        ..Default::default()
     }
 }
 
@@ -102,19 +98,6 @@ pub fn thread_from_socials(socials: Option<&[RsLink]>) -> Option<String> {
         .map(|link| link.id.clone())
 }
 
-/// The Cookie header for the credential: the login cookie's value, or cookies as
-/// `name=value` (a browser's whole Cookie header works too).
-pub fn cookie_header(credential: &str) -> Option<String> {
-    let credential = credential.trim();
-    if credential.is_empty() {
-        None
-    } else if credential.contains('=') {
-        Some(credential.to_string())
-    } else {
-        Some(format!("{}={}", USER_COOKIE, credential))
-    }
-}
-
 /// The key of the page to read after `page`, the one before it: pages go from the
 /// newest posts to the oldest.
 pub fn next_page_key(page: u32) -> Option<String> {
@@ -129,13 +112,67 @@ fn selector(css: &str) -> Selector {
     Selector::parse(css).expect("valid selector")
 }
 
-/// The number of a thread's last page, from the page links (1 without any).
-pub fn last_page(html: &str) -> u32 {
-    let doc = Html::parse_document(html);
-    doc.select(&selector(".pageNav-page a"))
-        .filter_map(|a| a.text().collect::<String>().trim().parse::<u32>().ok())
-        .max()
+/// The thread's newest posts: SimpCity redirects it to the page of the latest post.
+pub fn latest_url(thread: &str) -> String {
+    format!("https://{}/threads/{}/latest", current_domain(), thread)
+}
+
+/// The number of the thread page at `url` (`…/page-7`), 1 without one.
+pub fn page_of_url(url: &str) -> u32 {
+    Url::parse(url)
+        .ok()
+        .and_then(|url| {
+            url.path_segments()?
+                .find_map(|segment| segment.strip_prefix("page-")?.parse::<u32>().ok())
+        })
+        .filter(|page| *page >= 1)
         .unwrap_or(1)
+}
+
+/// What SimpCity's answer to a page is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageAnswer {
+    Page,
+    /// Its sign-in page: the server has no SimpCity session, or it ended.
+    SignIn,
+    /// An anti-bot check page, which a person passes in a browser.
+    Check,
+    NotFound,
+    RateLimited,
+    /// Any other refusal (a 403 that isn't the sign-in page, a 5xx): it says nothing of
+    /// the sign-in, so it never asks to sign in again.
+    Failed,
+}
+
+/// What SimpCity answered, from its status and page. The sign-in page is XenForo's
+/// `login` template, whatever the status (a 403 for a thread, a 200 after a redirect to
+/// it); a check page only counts on an error status.
+pub fn page_answer(status: u16, html: &str) -> PageAnswer {
+    if is_login_page(html) {
+        return PageAnswer::SignIn;
+    }
+    match status {
+        200..=299 => PageAnswer::Page,
+        _ if is_check_page(html) => PageAnswer::Check,
+        404 => PageAnswer::NotFound,
+        429 => PageAnswer::RateLimited,
+        _ => PageAnswer::Failed,
+    }
+}
+
+fn is_login_page(html: &str) -> bool {
+    html.contains(r#"data-template="login""#)
+}
+
+/// Cloudflare's and DDoS-Guard's check pages.
+fn is_check_page(html: &str) -> bool {
+    [
+        "/cdn-cgi/challenge-platform/",
+        "<title>Just a moment...</title>",
+        "ddos-guard",
+    ]
+    .iter()
+    .any(|marker| html.contains(marker))
 }
 
 /// What a post holds, in order.

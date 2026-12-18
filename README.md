@@ -22,8 +22,8 @@ it holds is, so each is a group of its own (a result, a card, a media of the lib
 its picture the group's thumbnail. Each one's `originUrl` is its post's link with a
 fragment of its own (`/posts/<id>/#media-<hash of its link>`): a person followed
 remembers each media as seen, and the library records the post (a link's fragment is
-dropped when parsed). The first page of results is the thread's last page; the next ones
-go back a page at a time.
+dropped when parsed). The first page of results is the thread's last page (where its
+`latest` link redirects: one call); the next ones go back a page at a time.
 
 Before 0.5.0 a post was one group, remembered by its bare link: a person followed before
 sees the media of the posts on the first page again once.
@@ -42,19 +42,32 @@ sees the media of the posts on the first page again once.
   [Turbo plugin](https://github.com/flashthepublic/plugin-turbo) plays and downloads it.
 - Quotes of other posts are left out.
 
-SimpCity shows threads only to members. The credential (Token) is the SimpCity login
-cookie: the value of the cookie whose name ends in `_user` (`name=value`, or a browser's
-whole Cookie header, works too). A login and password can't be used: Extism's HTTP host
-keeps one value per response header (SimpCity sets several cookies) and drops the Cookie
-header when it follows a redirect. For the same reason the plugin never asks a URL that
-redirects (the thread's `latest` link): it reads the last page number from the first page.
+## Sign-in
+
+SimpCity shows threads only to members. The plugin has no credential: it signs in with
+the SimpCity session stored on the server (a sign-in made in the app's browser: its
+cookies and its user agent). Its calls go through the server (`rs_http_request`, Redseat
+servers with it only), which follows redirects and adds that session to the calls to the
+domains the plugin declares in its infos (`DOMAINS`). The plugin never sees it. Its
+infos say the sign-in is required (`signIn`), so apps show Sign in by default.
+
+Only SimpCity's sign-in page (XenForo's `login` template, a 403 for a thread) answers
+401, which makes the server ask to sign in again: there is no session, or it ended. Any
+other refusal (a 403 that isn't the sign-in page, a 5xx) is a failure (502) that says
+nothing of the sign-in; an anti-bot check page answers 428 with the page's link, which
+the server shows a person to pass; a 429 is a rate limit; a call that got no answer is
+503.
+
+Before 0.6.0 the credential was the login cookie, copied from a browser. A server that
+still has one set on the plugin must remove it (credential: none): a credential the site
+refused stops the plugin's calls.
 
 ## Build and test
 
 ```bash
 cargo build --release --target wasm32-unknown-unknown
 cargo test --test simpcity_test --test lookup_test     # lookup_test needs the release build first
-SIMPCITY_COOKIE=<cookie> SIMPCITY_THREAD=<name.12345> cargo test --test lookup_test -- --ignored --nocapture   # live
+SIMPCITY_COOKIE=<cookie> SIMPCITY_THREAD=<name.12345> cargo test --test lookup_test -- --ignored --nocapture   # live, the test making the calls with that cookie as the session
 ```
 
 On Windows the lib's own test binary can't link (Extism's host functions only exist in
