@@ -360,8 +360,12 @@ pub fn parse_thread_page(html: &str) -> ThreadPage {
     ThreadPage { title, posts }
 }
 
-/// One group per post holding media, newest first. Each item's `origin_url` is the
-/// post's link: a person followed remembers it as seen. Images download directly,
+/// One group per media, newest post first, a post's media in order: on a forum a post
+/// is not one item, each photo, video or link it holds is (a result, a card, a media of
+/// the library), its picture the group's thumbnail. Each one's `origin_url` is its
+/// post's link with the media's own fragment (`media_origin_url`): a person followed
+/// remembers each media as seen, and the library records the post (a link's fragment is
+/// dropped when parsed). Images download directly,
 /// through the server (their host needs SimpCity as referer), and are their own
 /// `thumbnail_request`; embedded videos and links are left to the request plugin of
 /// their host (`Unprocessed`), a video marked as one, with its poster when its host is
@@ -369,13 +373,10 @@ pub fn parse_thread_page(html: &str) -> ThreadPage {
 pub fn post_groups(page: &ThreadPage) -> Vec<RsGroupDownload> {
     page.posts
         .iter()
-        .filter(|post| !post.media.is_empty())
-        .map(|post| {
-            let origin_url = post_url(&post.id);
-            let requests: Vec<RsRequest> = post
-                .media
-                .iter()
-                .map(|media| match media {
+        .flat_map(|post| {
+            post.media.iter().map(|media| {
+                let origin_url = media_origin_url(&post.id, media.url());
+                let request = match media {
                     Media::Image { url } => RsRequest {
                         url: url.clone(),
                         status: RsRequestStatus::FinalPrivate,
@@ -416,16 +417,24 @@ pub fn post_groups(page: &ThreadPage) -> Vec<RsGroupDownload> {
                         created: post.created,
                         ..Default::default()
                     },
-                })
-                .collect();
-            RsGroupDownload {
-                group: false,
-                group_thumbnail: requests
-                    .iter()
-                    .find_map(|r| r.thumbnail.as_deref().cloned()),
-                requests,
-                ..Default::default()
-            }
+                };
+                RsGroupDownload {
+                    group: false,
+                    group_thumbnail: request.thumbnail.as_deref().cloned(),
+                    requests: vec![request],
+                    ..Default::default()
+                }
+            })
         })
         .collect()
+}
+
+/// A media's `origin_url`: its post's link, with a fragment that stays the same for the
+/// media (a hash of its link in the post).
+pub fn media_origin_url(post: &str, media_url: &str) -> String {
+    // FNV-1a, 64 bits: stable across builds and versions, unlike `DefaultHasher`.
+    let hash = media_url.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
+        (hash ^ byte as u64).wrapping_mul(0x100000001b3)
+    });
+    format!("{}#media-{hash:016x}", post_url(post))
 }
