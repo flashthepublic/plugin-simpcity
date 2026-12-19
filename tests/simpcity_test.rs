@@ -425,3 +425,26 @@ fn a_turbo_embed_has_its_poster() {
 }
 
 // endregion
+
+/// A preview the forum made of a file host's page: its name, no picture.
+const HOST_PAGE_POST: &str = r#"<div class="bbCodeBlock bbCodeBlock--unfurl js-unfurl fauxBlockLink" data-unfurl="true" data-url="https://filehost.example/d/folder1" data-host="filehost.example">
+  <div class="contentRow"><div class="contentRow-main"><h3 class="contentRow-header js-unfurl-title"><a href="https://filehost.example/d/folder1" class="link link--external fauxBlockLink-blockLink" target="_blank" rel="nofollow ugc noopener">Filehost - Cloud Storage</a></h3>
+  <div class="contentRow-minor"><span class="js-unfurl-favicon"><img src="https://filehost.example/favicon.ico" class="bbCodeBlockUnfurl-icon" /></span> filehost.example</div></div></div>
+</div>"#;
+
+#[test]
+fn a_preview_without_picture_gives_no_title() {
+    let thread = parse_thread_page(&page(&[1], &[post(103, 1_797_002_000, HOST_PAGE_POST)]));
+    assert_eq!(
+        thread.posts[0].media,
+        [Media::Link {
+            url: "https://filehost.example/d/folder1".into(),
+            title: None,
+            thumbnail: None,
+            site_thumbnail: None,
+        }]
+    );
+    // A bare link: the server names it after the file it reads from the link.
+    let groups = post_groups(&thread);
+    assert_eq!(groups[0].requests[0].title, None);
+}
