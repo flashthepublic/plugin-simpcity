@@ -378,11 +378,9 @@ fn each_post_with_media_is_a_group() {
     assert_eq!(video.title.as_deref(), Some("sample video.mp4"));
     assert_eq!(post_of(video), Some("https://simpcity.cr/posts/102/"));
     assert_eq!(video.created, Some(1_797_001_138_000));
-    // A link without a preview is named after the thread.
-    assert_eq!(
-        links.requests[1].title.as_deref(),
-        Some("OnlyFans - Sample Name")
-    );
+    // A bare link has no title: the server names it after the file it reads.
+    assert_eq!(links.requests[1].title, None);
+    assert_eq!(links.requests[1].thumbnail, None);
 
     let images = &groups[1];
     assert_eq!(images.requests.len(), 4);
@@ -394,6 +392,7 @@ fn each_post_with_media_is_a_group() {
         "https://simp6.cuckcapital.cr/panda/th/three.png"
     );
     assert_eq!(thumbnail.referer.as_deref(), Some("https://simpcity.cr/"));
+    assert_eq!(page_link.title.as_deref(), Some("OnlyFans - Sample Name"));
     // An embed is a video to resolve, with no thumbnail from an unknown host.
     let embed = &images.requests[3];
     assert_eq!(embed.status, RsRequestStatus::Unprocessed);

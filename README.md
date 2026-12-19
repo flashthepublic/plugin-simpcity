@@ -40,6 +40,10 @@ sees the media of the posts on the first page again once.
   An embed (an `iframe`) is marked a video (`kind`), so clients offer to preview it. A
   Turbo embed's poster is its `thumbnail`, named from the video's id on Turbo's CDN; the
   [Turbo plugin](https://github.com/flashthepublic/plugin-turbo) plays and downloads it.
+- A link's title is the name the forum's preview gives it. A bare link (no preview, no
+  picture) has none: the server reads the link the first time an app shows it, keeps
+  the file's thumbnail as its picture and names it after the file. Anything else with
+  no name of its own is named after the thread.
 - Quotes of other posts are left out.
 
 ## Sign-in
