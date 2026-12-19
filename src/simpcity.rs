@@ -316,24 +316,32 @@ fn post_media(body: ElementRef) -> Vec<Media> {
                 .map(|url| Media::Video {
                     url: url.to_string(),
                 }),
-            // A link the forum previews: the file's name and a thumbnail.
+            // A link the forum previews: the file's name and a thumbnail. A preview
+            // without a picture is the host's own page (its name, not the file's): no
+            // title, so the server names it after the file it reads from the link.
             "div" if has_class(&element, "bbCodeBlock--unfurl") => value
                 .attr("data-url")
                 .filter(|url| is_http(url))
-                .map(|url| Media::Link {
-                    url: url.to_string(),
-                    title: element
-                        .select(&unfurl_title)
-                        .next()
-                        .map(|t| t.text().collect::<String>().trim().to_string())
-                        .filter(|t| !t.is_empty()),
-                    thumbnail: element
+                .map(|url| {
+                    let thumbnail = element
                         .select(&unfurl_image)
                         .next()
                         .and_then(|i| i.value().attr("src"))
                         .filter(|url| is_http(url))
-                        .map(str::to_string),
-                    site_thumbnail: None,
+                        .map(str::to_string);
+                    let title = thumbnail.as_ref().and_then(|_| {
+                        element
+                            .select(&unfurl_title)
+                            .next()
+                            .map(|t| t.text().collect::<String>().trim().to_string())
+                            .filter(|t| !t.is_empty())
+                    });
+                    Media::Link {
+                        url: url.to_string(),
+                        title,
+                        thumbnail,
+                        site_thumbnail: None,
+                    }
                 }),
             // A link around an image is the image host's page: the image is taken.
             "a" if has_class(&element, "link--external")
