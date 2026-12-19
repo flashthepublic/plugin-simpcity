@@ -446,7 +446,13 @@ pub fn post_groups(page: &ThreadPage) -> Vec<RsGroupDownload> {
                         url: url.clone(),
                         status: RsRequestStatus::Unprocessed,
                         referer: Some(site_url()),
-                        title: title.clone().or_else(|| page.title.clone()),
+                        // A bare link (no name, no picture) has no title: the server
+                        // names it after the file it reads from the link when shown.
+                        title: title.clone().or_else(|| {
+                            (thumbnail.is_some() || site_thumbnail.is_some())
+                                .then(|| page.title.clone())
+                                .flatten()
+                        }),
                         thumbnail: (thumbnail.as_deref())
                             .map(|url| Box::new(RsRequest::from_url(url)))
                             .or_else(|| site_thumbnail.as_deref().map(site_image)),
